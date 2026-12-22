@@ -82,8 +82,18 @@ class WaktuSolatController extends Controller
      */
     public function trackVisitor()
     {
+        // Cache::increment() pada database store tidak mencipta key yang belum
+        // wujud dan akan pulangkan false selama-lamanya. Semai dahulu dengan
+        // add() -- ia atomik, jadi hanya request pertama yang berjaya menyemai.
+        Cache::add('visitor_count', 0);
+
         $count = Cache::increment('visitor_count');
-        return response()->json(['count' => $count]);
+
+        if ($count === false) {
+            $count = (int) Cache::get('visitor_count', 0);
+        }
+
+        return response()->json(['count' => (int) $count]);
     }
 
     /**
@@ -91,7 +101,8 @@ class WaktuSolatController extends Controller
      */
     public function getVisitorCount()
     {
-        $count = Cache::get('visitor_count', 0);
+        $count = (int) Cache::get('visitor_count', 0);
+
         return response()->json(['count' => $count]);
     }
 }
