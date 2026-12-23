@@ -9,6 +9,17 @@
     <meta name="theme-color" content="#0B0F1A">
     <title>Waktu Solat Malaysia</title>
 
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <!-- black-translucent: kandungan masuk bawah bar status; dikendalikan
+         oleh env(safe-area-inset-top) pada .site-header di bawah -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Waktu Solat">
+
     <style>
         /* ═══════════════════════════════════════════════════════════
            Reka bentuk minimal: tiada CSS framework, tiada ikon font,
@@ -437,6 +448,69 @@
         }
         .error-box svg { width: 17px; height: 17px; flex-shrink: 0; margin-top: 2px; }
 
+        /* ─── Bar luar talian ─── */
+        .offline-bar {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            background: rgba(212, 175, 55, 0.10);
+            border: 1px solid var(--accent-line);
+            border-radius: var(--radius-sm);
+            padding: 11px 14px;
+            font-size: 0.84rem;
+            color: var(--accent);
+        }
+        .offline-bar svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+        /* ─── Gesaan pasang ─── */
+        .install-bar {
+            position: fixed;
+            left: 12px;
+            right: 12px;
+            bottom: calc(12px + env(safe-area-inset-bottom));
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            background: var(--surface);
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius);
+            box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+            padding: 12px 12px 12px 14px;
+            animation: slideUp 0.28s ease both;
+        }
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(14px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        .install-bar .txt { flex: 1 1 auto; min-width: 0; font-size: 0.84rem; line-height: 1.35; }
+        .install-bar .txt b { display: block; font-size: 0.9rem; font-weight: 650; }
+        .install-bar .txt span { color: var(--text-dim); }
+        .install-bar .btn {
+            width: auto;
+            min-height: 40px;
+            padding: 0 16px;
+            font-size: 0.88rem;
+            flex: 0 0 auto;
+        }
+        .install-close {
+            flex: 0 0 auto;
+            width: 34px; height: 34px;
+            display: grid;
+            place-items: center;
+            background: none;
+            border: 0;
+            color: var(--text-faint);
+            font-size: 1.3rem;
+            line-height: 1;
+            cursor: pointer;
+            border-radius: 8px;
+            -webkit-tap-highlight-color: transparent;
+        }
+        @media (min-width: 680px) {
+            .install-bar { left: auto; right: 20px; bottom: 20px; max-width: 390px; }
+        }
+
         /* ─── Footer ─── */
         .site-footer {
             border-top: 1px solid var(--border);
@@ -590,6 +664,15 @@
     <main>
         <div class="wrap">
 
+            <!-- ─── Status luar talian ─── -->
+            <div id="offlineBar" class="offline-bar hidden" role="status" style="margin-bottom:16px;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 1l22 22M16.7 16.7A10.9 10.9 0 0 1 12 18M5 12.5a10.9 10.9 0 0 1 4-2.3M2 8.8a16 16 0 0 1 5-3M22 8.8a16 16 0 0 0-8.6-3.9M12 21h.01"/>
+                </svg>
+                <span>Tiada sambungan. Memaparkan waktu solat yang disimpan.</span>
+            </div>
+
             <!-- ─── Pemilih zon ─── -->
             <section class="card">
                 <button type="button" onclick="detectLocation()" class="btn btn-secondary" id="gpsBtn">
@@ -729,6 +812,16 @@
             </p>
         </div>
     </footer>
+
+    <!-- Gesaan pasang; dipaparkan hanya bila boleh dipasang -->
+    <div id="installBar" class="install-bar hidden">
+        <div class="txt">
+            <b>Pasang aplikasi</b>
+            <span id="installHint">Akses pantas dan boleh dibuka tanpa internet.</span>
+        </div>
+        <button type="button" id="installBtn" class="btn btn-primary">Pasang</button>
+        <button type="button" id="installClose" class="install-close" aria-label="Tutup">&times;</button>
+    </div>
 
     <script>
         'use strict';
@@ -1192,7 +1285,89 @@
             desktopQuery.addEventListener('change', function () {
                 if (prayerData.length) renderCalendar();
             });
+
+            initOfflineIndicator();
+            initInstallPrompt();
         });
+
+        /* ═══════════════ PWA ═══════════════ */
+
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register('/sw.js').catch(function () {
+                    // Pendaftaran gagal hanya bermakna tiada sokongan luar talian;
+                    // aplikasi masih berfungsi sepenuhnya.
+                });
+            });
+
+            // Bila service worker baharu mengambil alih, muat semula sekali
+            // supaya pengguna terus dapat versi terkini.
+            let reloading = false;
+            navigator.serviceWorker.addEventListener('controllerchange', function () {
+                if (reloading) return;
+                reloading = true;
+                window.location.reload();
+            });
+        }
+
+        function initOfflineIndicator() {
+            const bar = $('offlineBar');
+            const sync = () => bar.classList.toggle('hidden', navigator.onLine);
+            window.addEventListener('online', sync);
+            window.addEventListener('offline', sync);
+            sync();
+        }
+
+        const INSTALL_DISMISSED = 'ws_install_dismissed';
+
+        function initInstallPrompt() {
+            const bar = $('installBar');
+            const btn = $('installBtn');
+
+            if (localStorage.getItem(INSTALL_DISMISSED)) return;
+
+            // Sudah dipasang: tiada apa nak digesa.
+            const standalone = window.matchMedia('(display-mode: standalone)').matches
+                            || window.navigator.standalone === true;
+            if (standalone) return;
+
+            $('installClose').addEventListener('click', function () {
+                bar.classList.add('hidden');
+                localStorage.setItem(INSTALL_DISMISSED, '1');
+            });
+
+            // iOS tidak menyokong beforeinstallprompt; pengguna perlu guna
+            // menu Kongsi, jadi tunjukkan arahan dan bukan butang.
+            const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+            if (isIOS) {
+                $('installHint').textContent = 'Tekan butang Kongsi, kemudian "Add to Home Screen".';
+                btn.classList.add('hidden');
+                bar.classList.remove('hidden');
+                return;
+            }
+
+            let deferred = null;
+
+            window.addEventListener('beforeinstallprompt', function (event) {
+                event.preventDefault();
+                deferred = event;
+                bar.classList.remove('hidden');
+            });
+
+            btn.addEventListener('click', async function () {
+                if (!deferred) return;
+                bar.classList.add('hidden');
+                deferred.prompt();
+                await deferred.userChoice;
+                deferred = null;
+                localStorage.setItem(INSTALL_DISMISSED, '1');
+            });
+
+            window.addEventListener('appinstalled', function () {
+                bar.classList.add('hidden');
+                localStorage.setItem(INSTALL_DISMISSED, '1');
+            });
+        }
     </script>
 </body>
 
