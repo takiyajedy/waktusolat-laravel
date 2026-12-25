@@ -132,6 +132,10 @@
 
         /* ─── Kawalan borang ─── */
         .field + .field, .pair { margin-top: 14px; }
+        /* Medan di dalam .pair berada bersebelahan dalam grid, bukan bertindan.
+           Tanpa ini, peraturan .field + .field di atas menolak medan Tahun
+           turun 14px dan ia nampak senget berbanding medan Bulan. */
+        .pair > .field { margin-top: 0; }
         /* Bulan + tahun bersebelahan pada mobile; pada desktop `display: contents`
            lebur pembalut ini supaya ketiga-tiga medan jadi satu baris grid. */
         .pair {
@@ -571,7 +575,10 @@
                 display: grid;
                 grid-template-columns: 2fr 1fr 1fr;
                 gap: 12px;
-                align-items: end;
+                /* 'start', bukan 'end'. Medan zon menjadi lebih tinggi apabila
+                   baris status muncul, dan penjajaran ke bawah akan menolak
+                   Bulan/Tahun turun mengikutnya. */
+                align-items: start;
             }
             .field-row-3 .field, .field-row-3 .pair { margin-top: 0; }
             .pair { display: contents; }
@@ -1014,13 +1021,9 @@
                 }
                 localStorage.setItem(LAST_ZONE_KEY, data.zone);
 
-                const label = zoneSelect.selectedOptions[0]
-                    ? zoneSelect.selectedOptions[0].textContent
-                    : data.zone;
-
                 // Zon sama dengan yang sudah dipapar: tiada apa perlu dimuat semula.
                 if (previous === data.zone && prayerData.length) {
-                    setZoneStatus('Zon disahkan dari lokasi anda: ' + label, 'detected');
+                    setZoneStatus('Zon disahkan dari lokasi anda.', 'detected');
                     return;
                 }
 
@@ -1041,7 +1044,9 @@
                     searchPrayerTimes();
                 }
 
-                setZoneStatus('Zon dikesan automatik: ' + label, 'detected');
+                // Jangan ulang nama zon: pemilih tepat di atas sudah memaparkannya,
+                // dan nama zon JAKIM boleh mencapai 60+ aksara lalu membalut 3 baris.
+                setZoneStatus('Zon dikesan automatik daripada lokasi anda.', 'detected');
             } catch (error) {
                 setZoneStatus('');
                 if (!silent) {
