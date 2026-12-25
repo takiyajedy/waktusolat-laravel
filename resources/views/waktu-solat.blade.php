@@ -448,6 +448,27 @@
         }
         .error-box svg { width: 17px; height: 17px; flex-shrink: 0; margin-top: 2px; }
 
+        /* ─── Status zon (dikesan automatik) ─── */
+        .zone-status {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-top: 8px;
+            font-size: 0.76rem;
+            color: var(--text-faint);
+            line-height: 1.35;
+        }
+        .zone-status.is-detected { color: var(--accent); opacity: 0.9; }
+        .zone-status svg { width: 13px; height: 13px; flex-shrink: 0; }
+        .zone-status .spin {
+            width: 11px; height: 11px;
+            border: 2px solid var(--border-strong);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            flex-shrink: 0;
+        }
+
         /* ─── Bar luar talian ─── */
         .offline-bar {
             display: flex;
@@ -692,6 +713,7 @@
                                 <option value="">Memuat zon…</option>
                             </select>
                         </div>
+                        <p class="zone-status hidden" id="zoneStatus"></p>
                     </div>
                     <div class="pair">
                     <div class="field">
@@ -906,46 +928,157 @@
 
         /* ═══════════════ GPS ═══════════════ */
 
+        // Pengguna yang memilih zon sendiri tidak boleh ditindih oleh GPS
+        // yang selesai kemudian.
+        let zonePickedManually = false;
+
+        function setZoneStatus(text, kind) {
+            const el = $('zoneStatus');
+            if (!text) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+
+            const icon = kind === 'detecting'
+                ? '<span class="spin"></span>'
+                : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"'
+                  + ' stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/>'
+                  + '<circle cx="12" cy="12" r="9"/><path d="M12 1v3M12 20v3M23 12h-3M4 12H1"/></svg>';
+
+            el.innerHTML = icon + '<span></span>';
+            el.querySelector('span:last-child').textContent = text;
+            el.classList.toggle('is-detected', kind === 'detected');
+            el.classList.remove('hidden');
+        }
+
+        // Baca keadaan kebenaran TANPA mencetuskan dialog. Mengembalikan null
+        // bila Permissions API tiada (contohnya Safari lama), yang bermakna
+        // kita tidak boleh tahu tanpa bertanya -- jadi kita tidak bertanya.
+        async function geolocationStatus() {
+            if (!navigator.geolocation) return null;
+            if (!navigator.permissions || !navigator.permissions.query) return null;
+            try {
+                return await navigator.permissions.query({ name: 'geolocation' });
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function currentPosition(options) {
+            return new Promise(function (resolve, reject) {
+                navigator.geolocation.getCurrentPosition(resolve, reject, options);
+            });
+        }
+
+        function positionErrorMessage(error) {
+            switch (error && error.code) {
+                case 1:  return 'Kebenaran lokasi ditolak.';
+                case 2:  return 'Lokasi tidak dapat ditentukan.';
+                case 3:  return 'Pengesanan lokasi mengambil masa terlalu lama.';
+                default: return 'Gagal mengesan lokasi.';
+            }
+        }
+
+        // silent = dipanggil sendiri semasa aplikasi dibuka. Kegagalan mesti
+        // senyap; pengguna tidak meminta apa-apa, jadi tiada ralat dipaparkan.
+        async function useGpsLocation(options) {
+            const silent = !!(options && options.silent);
+            const btn = $('gpsBtn');
+
+            if (!silent) { btn.disabled = true; hideError(); }
+            setZoneStatus('Mengesan lokasi anda…', 'detecting');
+
+            try {
+                const position = await currentPosition({
+                    enableHighAccuracy: false,
+                    timeout: 10000,
+                    // Terima bacaan sehingga 5 minit lalu: jauh lebih pantas
+                    // semasa dibuka, dan zon solat tidak berubah sehalus itu.
+                    maximumAge: silent ? 300000 : 60000
+                });
+
+                const lat = position.coords.latitude;
+                const long = position.coords.longitude;
+
+                const response = await fetch(`/waktu-solat/gps?lat=${lat}&long=${long}`);
+                const data = await response.json();
+                if (!response.ok || data.error) {
+                    throw new Error(data.error || 'Gagal dapatkan waktu solat');
+                }
+
+                // Pengguna sempat memilih zon sendiri semasa GPS berjalan.
+                if (silent && zonePickedManually) { setZoneStatus(''); return; }
+
+                const zoneSelect = $('zoneSelect');
+                const previous = zoneSelect.value;
+                zoneSelect.value = data.zone;
+                if (zoneSelect.value !== data.zone) {
+                    throw new Error(`Zon ${data.zone} tidak dijumpai dalam senarai.`);
+                }
+                localStorage.setItem(LAST_ZONE_KEY, data.zone);
+
+                const label = zoneSelect.selectedOptions[0]
+                    ? zoneSelect.selectedOptions[0].textContent
+                    : data.zone;
+
+                // Zon sama dengan yang sudah dipapar: tiada apa perlu dimuat semula.
+                if (previous === data.zone && prayerData.length) {
+                    setZoneStatus('Zon disahkan dari lokasi anda: ' + label, 'detected');
+                    return;
+                }
+
+                const today = malaysiaToday();
+                const sameMonth = Number($('monthSelect').value) === today.month
+                               && Number($('yearSelect').value) === today.year;
+
+                // /waktu-solat/gps sudah memulangkan waktu solat sebulan penuh.
+                // Guna terus dan jimat satu permintaan rangkaian sepenuhnya.
+                if (sameMonth && Array.isArray(data.prayers) && data.prayers.length) {
+                    viewing = { month: today.month, year: today.year };
+                    prayerData = data.prayers;
+                    hideLoading();
+                    hideError();
+                    displayPrayerTimes();
+                    $('prayerTimesContainer').classList.remove('hidden');
+                } else {
+                    searchPrayerTimes();
+                }
+
+                setZoneStatus('Zon dikesan automatik: ' + label, 'detected');
+            } catch (error) {
+                setZoneStatus('');
+                if (!silent) {
+                    showError(error.code ? positionErrorMessage(error) : error.message);
+                }
+            } finally {
+                if (!silent) btn.disabled = false;
+            }
+        }
+
         function detectLocation() {
             if (!navigator.geolocation) {
                 showError('Peranti ini tidak menyokong pengesanan lokasi.');
                 return;
             }
-            const btn = $('gpsBtn');
-            btn.disabled = true;
-            hideError();
+            useGpsLocation({ silent: false });
+        }
 
-            navigator.geolocation.getCurrentPosition(
-                async function (position) {
-                    try {
-                        const lat = position.coords.latitude;
-                        const long = position.coords.longitude;
-                        const response = await fetch(`/waktu-solat/gps?lat=${lat}&long=${long}`);
-                        const data = await response.json();
+        // Kesan automatik semasa dibuka, tetapi HANYA bila kebenaran sudah
+        // diberi sebelum ini. Keadaan 'prompt' bermakna dialog akan muncul,
+        // dan memunculkannya sebaik aplikasi dibuka adalah mengganggu --
+        // pengguna itu menekan butang sendiri bila mereka mahu.
+        async function initAutoLocation() {
+            const status = await geolocationStatus();
+            if (!status) return;
 
-                        if (!response.ok || data.error) {
-                            throw new Error(data.error || 'Gagal dapatkan waktu solat');
-                        }
+            if (status.state === 'granted') {
+                useGpsLocation({ silent: true });
+            }
 
-                        const zoneSelect = $('zoneSelect');
-                        zoneSelect.value = data.zone;
-                        if (zoneSelect.value !== data.zone) {
-                            showError(`Zon ${data.zone} tidak dijumpai dalam senarai.`);
-                            return;
-                        }
-                        localStorage.setItem(LAST_ZONE_KEY, data.zone);
-                        searchPrayerTimes();
-                    } catch (error) {
-                        showError(error.message);
-                    } finally {
-                        btn.disabled = false;
-                    }
-                },
-                function () {
-                    btn.disabled = false;
-                    showError('Kebenaran lokasi ditolak.');
+            // Kalau kebenaran diberi kemudian melalui tetapan pelayar,
+            // terus gunakannya tanpa perlu muat semula halaman.
+            status.addEventListener('change', function () {
+                if (status.state === 'granted' && !zonePickedManually) {
+                    useGpsLocation({ silent: true });
                 }
-            );
+            });
         }
 
         /* ═══════════════ Muat zon ═══════════════ */
@@ -1270,10 +1403,16 @@
         document.addEventListener('DOMContentLoaded', function () {
             populateYears();
             setCurrentDate();
-            loadZones();
             trackAndShowVisitor();
 
+            // Zon tersimpan dipapar dahulu supaya kandungan muncul serta-merta,
+            // kemudian GPS memperhalusinya di latar belakang. initAutoLocation
+            // mesti menunggu loadZones kerana ia menetapkan nilai <select>.
+            loadZones().then(initAutoLocation);
+
             $('zoneSelect').addEventListener('change', function () {
+                zonePickedManually = true;
+                setZoneStatus('');
                 if (this.value) {
                     localStorage.setItem(LAST_ZONE_KEY, this.value);
                     searchPrayerTimes();
